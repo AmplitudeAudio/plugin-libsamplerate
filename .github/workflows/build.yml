@@ -1,0 +1,98 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  release:
+    types:
+      - created
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: "[${{ matrix.build_type }}] ${{ matrix.config.name }}"
+    runs-on: ${{ matrix.config.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: ["release", "debug"]
+        config:
+          - name: "Windows Latest MSVC"
+            os: windows-latest
+            arch: x64
+            plat: windows
+
+          - name: "Ubuntu Latest GCC"
+            os: ubuntu-24.04
+            arch: x86_64
+            plat: linux
+
+          - name: "macOS x64 Latest Clang"
+            os: macos-15-intel
+            arch: x86_64
+            plat: macosx
+            minver: "12.0"
+
+          - name: "macOS arm64 Latest Clang"
+            os: macos-15
+            arch: arm64
+            plat: macosx
+            minver: "12.0"
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v5
+
+      # The packages, the SDK included, are built from sources once then restored from the cache.
+      - name: Setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+          actions-cache-folder: ".xmake-cache"
+          actions-cache-key: ${{ matrix.build_type }}-${{ matrix.config.arch }}-${{ matrix.config.plat }}
+          package-cache: true
+          package-cache-key: ${{ matrix.build_type }}-${{ matrix.config.arch }}-${{ matrix.config.plat }}
+
+      - name: Setup Latest Xcode version
+        if: startsWith(matrix.config.os, 'macos')
+        uses: maxim-lobanov/setup-xcode@v1.6.0
+        with:
+          xcode-version: latest
+
+      - name: Configure
+        run: xmake f -y -a ${{ matrix.config.arch }} -p ${{ matrix.config.plat }} -m ${{ matrix.build_type }} ${{ matrix.config.minver && format('--target_minver={0}', matrix.config.minver) || '' }}
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.config.minver }}
+
+      - name: Build
+        run: xmake b -y
+
+      - name: Test
+        run: xmake test -v
+
+      - name: Install
+        run: xmake i -o sdk
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.build_type }}_plugin_libsamplerate_${{ matrix.config.arch }}-${{ matrix.config.plat }}
+          path: |
+            LICENSE
+            README.md
+            sdk/
+
+      - name: Upload release asset
+        if: github.event_name == 'release'
+        shell: bash
+        run: |
+          archive="${{ matrix.build_type }}_plugin_libsamplerate_${{ matrix.config.arch }}-${{ matrix.config.plat }}.zip"
+          python3 -m zipfile -c "$archive" LICENSE README.md sdk || python -m zipfile -c "$archive" LICENSE README.md sdk
+          gh release upload "${{ github.event.release.tag_name }}" "$archive" --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
