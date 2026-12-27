@@ -17,101 +17,106 @@
 #ifndef _AM_PLUGIN_LIBSAMPLERATE_RESAMPLER_H
 #define _AM_PLUGIN_LIBSAMPLERATE_RESAMPLER_H
 
+#include <vector>
+
 #include <SparkyStudios/Audio/Amplitude/Amplitude.h>
 
-#include "samplerate.h"
+#include <samplerate.h>
 
 namespace SparkyStudios::Audio::Amplitude
 {
+    /**
+     * @brief Band-limited interpolation with the best quality converter of libsamplerate, with zero delay.
+     *
+     * libsamplerate keeps the frames it reads ahead of the output, while the engine expects them to be offered again until the
+     * output has passed them. The instance follows the position of the converter to report what the engine expects, and never gives
+     * the same frame twice to libsamplerate.
+     */
     class LibsamplerateResamplerInstance final : public ResamplerInstance
     {
     public:
-        /**
-         * @copydoc ResamplerInstance::Initialize
-         */
+        LibsamplerateResamplerInstance() = default;
+        ~LibsamplerateResamplerInstance() override;
+
+        LibsamplerateResamplerInstance(const LibsamplerateResamplerInstance&) = delete;
+        LibsamplerateResamplerInstance& operator=(const LibsamplerateResamplerInstance&) = delete;
+
         void Initialize(AmUInt16 channelCount, AmUInt32 sampleRateIn, AmUInt32 sampleRateOut) override;
 
-        /**
-         * @copydoc ResamplerInstance::Process
-         */
         bool Process(const AudioBuffer& input, AmUInt64& inputFrames, AudioBuffer& output, AmUInt64& outputFrames) override;
 
-        /**
-         * @copydoc ResamplerInstance::SetSampleRate
-         */
-        void SetSampleRate(AmUInt32 sampleRateIn, AmUInt32 sampleRateOut) override;
+        void SetRatio(AmReal64 inputPerOutput) override;
 
-        [[nodiscard]] AM_INLINE AmUInt32 GetSampleRateIn() const override
+        void SetRatioRamp(AmReal64 inputPerOutputStart, AmReal64 inputPerOutputEnd, AmUInt64 outputFrames) override;
+
+        [[nodiscard]] bool IsConversionExact(AmUInt32 sampleRateIn, AmUInt32 sampleRateOut) const override;
+
+        [[nodiscard]] AmUInt32 GetSampleRateIn() const override
         {
             return _sampleRateIn;
         }
 
-        /**
-         * @copydoc ResamplerInstance::GetSampleRateOut
-         */
-        [[nodiscard]] AM_INLINE AmUInt32 GetSampleRateOut() const override
+        [[nodiscard]] AmUInt32 GetSampleRateOut() const override
         {
             return _sampleRateOut;
         }
 
-        /**
-         * @copydoc ResamplerInstance::GetChannelCount
-         */
-        [[nodiscard]] AM_INLINE AmUInt16 GetChannelCount() const override
+        [[nodiscard]] AmUInt16 GetChannelCount() const override
         {
-            return _numChannels;
+            return static_cast<AmUInt16>(_converters.size());
         }
 
-        /**
-         * @copydoc ResamplerInstance::GetRequiredInputFrames
-         */
-        [[nodiscard]] AM_INLINE AmUInt64 GetRequiredInputFrames(AmUInt64 outputFrameCount) const override
-        {
-            return (AmUInt64)(static_cast<AmReal32>(outputFrameCount) / _sampleRatio);
-        }
+        [[nodiscard]] AmUInt64 GetInputFramesNeeded(AmUInt64 outputFrameCount) const override;
 
-        /**
-         * @copydoc ResamplerInstance::GetExpectedOutputFrames
-         */
-        [[nodiscard]] AM_INLINE AmUInt64 GetExpectedOutputFrames(AmUInt64 inputFrameCount) const override
-        {
-            return (AmUInt64)(_sampleRatio * static_cast<AmReal32>(inputFrameCount));
-        }
-
-        /**
-         * @copydoc ResamplerInstance::GetInputLatency
-         */
-        [[nodiscard]] AM_INLINE AmUInt64 GetInputLatency() const override
+        [[nodiscard]] AmUInt64 GetLatency() const override
         {
             return 0;
         }
 
-        /**
-         * @copydoc ResamplerInstance::GetOutputLatency
-         */
-        [[nodiscard]] AM_INLINE AmUInt64 GetOutputLatency() const override
-        {
-            return 0;
-        }
-
-        /**
-         * @copydoc ResamplerInstance::Reset
-         */
         void Reset() override;
 
-        /**
-         * @copydoc ResamplerInstance::Clear
-         */
+        void PrimeHistory(const AudioBuffer& input, AmUInt64 frames) override;
+
         void Clear() override;
 
     private:
-        AmUInt16 _numChannels = 0;
+        /// Where the converter reads, relative to the first frame of the next input.
+        struct Cursor
+        {
+            AmUInt64 frame = 0;
+            AmReal64 fraction = 0.0;
+
+            void Advance(AmReal64 converterRatio);
+        };
+
+        /// The ratio given to libsamplerate, in output per input frames, for the output frame at @p position in the ramp.
+        [[nodiscard]] AmReal64 ConverterRatioAt(AmUInt64 position) const;
+
+        /// Runs every converter at a constant ratio, over the input frames up to @p end.
+        bool Convert(const AudioBuffer& input, AmUInt64 end, AmReal32* const* output, AmUInt64 offset, AmUInt64 frames, AmReal64 ratio);
+
+        /// Makes the converters read the frames given to PrimeHistory().
+        bool ConsumeHistory(const AudioBuffer& input);
+
+        std::vector<SRC_STATE*> _converters;
+        std::vector<AmReal32*> _outputs;
+
+        AudioBuffer _history;
+        AmUInt64 _historyFrames = 0;
+        std::vector<AmReal32> _discarded;
+
+        Cursor _cursor;
+
+        /// How many frames of the next input the converters have already read.
+        AmUInt64 _read = 0;
+
+        AmReal64 _rampStart = 1.0;
+        AmReal64 _rampEnd = 1.0;
+        AmUInt64 _rampFrames = 0;
+        AmUInt64 _rampPosition = 0;
 
         AmUInt32 _sampleRateIn = 0;
         AmUInt32 _sampleRateOut = 0;
-        AmReal64 _sampleRatio = 0.0;
-
-        std::vector<SRC_STATE*> _resampler;
     };
 
     class LibsamplerateResampler final : public Resampler

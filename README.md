@@ -1,43 +1,74 @@
 # plugin-libsamplerate
 
-An official Amplitude Audio plugin, offering a [Resampler](https://docs.amplitudeaudiosdk.com/nightly/api/dsp/Resampler) implementation using [libsamplerate](http://libsndfile.github.io/libsamplerate/).
+An official Amplitude Audio plugin, offering a [Resampler](https://docs.amplitudeaudiosdk.com/nightly/api/dsp/Resampler) implementation using the best quality converter of [libsamplerate](http://libsndfile.github.io/libsamplerate/).
 
-## How to build
+Requires the [Amplitude Audio SDK](https://github.com/AmplitudeAudio/sdk) 1.0.0 or later.
 
-This plugin uses [CMake](https://cmake.org) and [vcpkg](https://vcpkg.io). You may need to install them first before to build.
+## Install
 
-Configure the CMake project by giving the path to your Amplitude Audio SDK installation:
+Projects built with [xmake](https://xmake.io) can add the plugin as a package:
 
-```bash
-$ cmake -DCMAKE_TOOLCHAIN_FILE:STRING=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake -DAM_SDK_PATH:STRING=/path/to/sdk --no-warn-unused-cli -S/path/to/plugin-libsamplerate -B/path/to/plugin-libsamplerate/build -G Ninja
+```lua
+add_repositories("amplitude-audio https://github.com/AmplitudeAudio/repo-xmake.git")
+add_requires("amplitudeaudiosdk", "amplitude-plugin-libsamplerate", { configs = { shared = true } })
+
+target("game")
+  add_packages("amplitudeaudiosdk", "amplitude-plugin-libsamplerate")
 ```
 
-> Note: We recommend to use Ninja as the generator, but you can use the one you wish.
+Remove `shared = true` to link the SDK and the plugin statically.
 
-Once configured, you can build the project using:
+For other projects, build the plugin as shown below, or download it from the [releases](https://github.com/AmplitudeAudio/plugin-libsamplerate/releases).
 
-```bash
-$ cmake --build /path/to/plugin-libsamplerate/build --target all
-```
+## Build
 
-Then, you can install the plugin in the SDK folder with:
+You need xmake 3.0.4 or later and a C++20 compiler. The SDK and the other dependencies are downloaded and built by xmake.
 
 ```bash
-$ cmake --build /path/to/plugin-libsamplerate/build --target install
+xmake f -m release        # or: -m debug
+xmake build
+xmake test
+xmake install -o /path/to/sdk
 ```
 
-## How to use
+The last command installs the library in `lib/<arch>-<platform>/shared`, the same folder as the libraries of the SDK. Add `--static_plugin=y` to the first command to build a static library instead, installed in `lib/<arch>-<platform>/static`. Plugins are always static on iOS and Android.
 
-You should use the plugin canonical name (the same name as the CMake project) when loading the plugin through the engine:
+## Use
+
+Load the plugin after the memory manager is initialized, and before the engine is:
 
 ```cpp
 // Release builds
-Engine::LoadPlugin(AM_OS_STRING("AmplitudeLibsamplerateResamplerPlugin"));
+Engine::LoadPlugin(AM_OS_STRING("AmplitudeLibsamplerateResampler"));
 
 // Debug builds
-Engine::LoadPlugin(AM_OS_STRING("AmplitudeLibsamplerateResamplerPlugin_d"));
+Engine::LoadPlugin(AM_OS_STRING("AmplitudeLibsamplerateResampler_d"));
 ```
+
+If the library is not next to your game, call `Engine::AddPluginSearchPath()` first.
+
+When the plugin is linked statically, reference it once in a source file of your game, then register it:
+
+```cpp
+// At global scope
+AM_STATIC_LINK_PLUGIN(LibsamplerateResampler)
+
+// Before the initialization of the engine
+Engine::RegisterStaticPlugins();
+```
+
+The resampler is registered under the name `libsamplerate`. Select it in the engine configuration file:
+
+```json
+"mixer": {
+  "resampler": "libsamplerate"
+}
+```
+
+Each playing sound uses about 450 KB of memory per channel for this resampler, and it costs more CPU than the ones of the engine. The built-in `sinc_best` resampler is a lighter choice for most games.
+
+A voice reads at most 9 frames of its file for each output frame. Faster sounds play at this limit: for a file at the output rate, it is 9 times the normal speed. The same limit applies when you change the rates of an `AudioConverter`: configure it again to go further.
 
 ## License
 
-Licensed under the [Apache License 2.0](https://github.com/AmplitudeAudio/plugin-flac/blob/main/LICENSE).
+Licensed under the [Apache License 2.0](https://github.com/AmplitudeAudio/plugin-libsamplerate/blob/main/LICENSE).

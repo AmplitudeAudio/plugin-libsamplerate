@@ -14,61 +14,35 @@
 
 #include <Plugin.h>
 
-AM_API_PRIVATE Engine* s_engine = nullptr;
-AM_API_PRIVATE MemoryManager* s_memoryManager = nullptr;
-
-AM_API_PRIVATE LibsamplerateResampler* s_resampler = nullptr;
-
-extern "C" {
-
-AM_API_PLUGIN const char* PluginName()
+namespace
 {
-    return "Libsamplerate Resampler";
-}
+    std::shared_ptr<LibsamplerateResampler> s_resampler = nullptr;
 
-AM_API_PLUGIN const char* PluginVersion()
-{
-    return "0.1.0";
-}
+    bool Register([[maybe_unused]] const PluginHost* host)
+    {
+        s_resampler = Engine::RegisterExtension<LibsamplerateResampler>();
+        return true;
+    }
 
-AM_API_PLUGIN const char* PluginDescription()
-{
-    return "Resampler implementation using libsamplerate library";
-}
+    bool Unregister([[maybe_unused]] const PluginHost* host)
+    {
+        Engine::UnregisterExtension(s_resampler);
+        return true;
+    }
 
-AM_API_PLUGIN const char* PluginAuthor()
-{
-    return "Sparky Studios";
-}
+    constexpr PluginDescriptor kDescriptor = {
+        .abiVersion = AM_PLUGIN_ABI_VERSION,
+        .structSize = sizeof(PluginDescriptor),
+        .name = "Libsamplerate Resampler",
+        .version = "0.1.0",
+        .description = "Resampler implementation using libsamplerate library",
+        .author = "Sparky Studios",
+        .copyright = "Copyright (c) Sparky Studios. All rights Reserved.",
+        .license = "Apache License, Version 2.0",
+        .Register = Register,
+        .Unregister = Unregister,
+        .GetInterface = nullptr,
+    };
+} // namespace
 
-AM_API_PLUGIN const char* PluginCopyright()
-{
-    return "Copyright (c) Sparky Studios. All rights Reserved.";
-}
-
-AM_API_PLUGIN const char* PluginLicense()
-{
-    return "Apache License, Version 2.0";
-}
-
-AM_API_PLUGIN bool RegisterPlugin(Engine* engine, MemoryManager* memoryManager)
-{
-    s_engine = engine;
-    s_memoryManager = memoryManager;
-
-    s_resampler = ampoolnew(eMemoryPoolKind_Engine, LibsamplerateResampler);
-
-    return true;
-}
-
-AM_API_PLUGIN bool UnregisterPlugin()
-{
-    ampooldelete(eMemoryPoolKind_Engine, LibsamplerateResampler, s_resampler);
-
-    s_engine = nullptr;
-    s_memoryManager = nullptr;
-
-    return true;
-}
-
-} // extern "C"
+AM_DEFINE_PLUGIN(LibsamplerateResampler, kDescriptor)
